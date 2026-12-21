@@ -1,0 +1,251 @@
+apiVersion: scaffolder.backstage.io/v1beta3
+kind: Template
+metadata:
+  name: request-rhel-instance-patching
+  title: RHEL dynamic software template (unsupported example)
+  description: Example form for requesting RHEL patching; requires a configured AAP job template.
+  tags:
+    - ansible
+    - patching
+  annotations:
+    ansible.com/template-source: scm
+spec:
+  owner: user:guest
+  type: automation-template
+  presentation:
+    buttonLabels:
+      createButtonText: Run patching
+      reviewButtonText: Review request
+      backButtonText: Back
+  formDecorators:
+    - id: ansible.aap-user-token
+  parameters:
+    - title: Select targets
+      required:
+        - inventory
+        - credentials
+      properties:
+        inventory:
+          title: Inventory
+          description: Select the AAP inventory containing the RHEL instances.
+          ui:help: "Example: Production Linux. You must have access to the inventory in AAP."
+          type: object
+          required:
+            - id
+          additionalProperties: true
+          properties:
+            id:
+              type: integer
+          ui:backstage:
+            review:
+              mask: Selected (see previous step)
+          resource: inventories
+          ui:field: AAPResourcePicker
+        credentials:
+          title: Credentials
+          description: Select the machine credential for the chosen inventory hosts.
+          ui:help: "Example: Linux SSH. If updating ServiceNow, also select the configured ServiceNow credential."
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: true
+          ui:backstage:
+            review:
+              mask: Selected (see previous step)
+          resource: credentials
+          ui:field: AAPResourcePicker
+        hostName:
+          title: Specific hosts (optional)
+          type: string
+          description: Enter specific hosts from the selected inventory, separated by commas. Leave blank to use all hosts in the inventory.
+          ui:placeholder: "rhel-web-01,rhel-web-02"
+    - title: Configure patching
+      ui:order:
+        - patchScope
+        - packageSelection
+        - packageNames
+        - excludePackages
+        - rebootAfterPatch
+        - rebootApproval
+        - rebootNote
+        - updateTicket
+        - ticketNumber
+        - ticketComment
+        - showCompliance
+        - "*"
+      required:
+        - patchScope
+      properties:
+        patchScope:
+          title: Updates to install
+          description: Choose security updates, bug fixes, or all available updates.
+          type: string
+          ui:widget: select
+          enum:
+            - security
+            - bugfix
+            - all
+        packageSelection:
+          title: Packages to update
+          description: Choose all installed packages or enter specific package names.
+          type: string
+          enum:
+            - all-installed
+            - specific
+          enumNames:
+            - All installed packages
+            - Specific packages
+          default: all-installed
+          ui:widget: radio
+        rebootAfterPatch:
+          title: Reboot after patching?
+          type: boolean
+          description: >-
+            Rebooting interrupts service. If enabled, schedule this request
+            during an approved maintenance window.
+          default: false
+        showCompliance:
+          title: Show compliance follow-up guidance?
+          type: boolean
+          default: false
+          description: Add a compliance guidance step and link to the completed task.
+        updateTicket:
+          title: Update a ServiceNow change ticket?
+          type: boolean
+          default: false
+          description: Requires the patching playbook and a ServiceNow credential in AAP.
+      dependencies:
+        updateTicket:
+          allOf:
+            - if:
+                required: [updateTicket]
+                properties:
+                  updateTicket:
+                    const: true
+              then:
+                required: [ticketNumber, ticketComment]
+                properties:
+                  ticketNumber:
+                    title: ServiceNow change ticket number
+                    type: string
+                    pattern: '^CHG[0-9]+$'
+                    description: Enter CHG followed by digits only, for example CHG0012345.
+                    ui:placeholder: CHG0012345
+                  ticketComment:
+                    title: Comment to add to the ticket
+                    description: Enter a comment containing at least one non-space character.
+                    ui:placeholder: "Example: Approved security updates completed during the maintenance window."
+                    type: string
+                    minLength: 1
+                    pattern: '.*\S.*'
+                    ui:widget: textarea
+        packageSelection:
+          allOf:
+            - if:
+                required: [packageSelection]
+                properties:
+                  packageSelection:
+                    const: specific
+              then:
+                required:
+                  - packageNames
+                properties:
+                  packageNames:
+                    title: Package names
+                    type: string
+                    minLength: 1
+                    pattern: '.*\S.*'
+                    description: Enter package names separated by commas. Missing packages can be installed.
+                    ui:placeholder: "kernel,openssl"
+        rebootAfterPatch:
+          allOf:
+            - if:
+                required: [rebootAfterPatch]
+                properties:
+                  rebootAfterPatch:
+                    const: true
+              then:
+                required:
+                  - rebootApproval
+                  - rebootNote
+                properties:
+                  rebootApproval:
+                    title: I have received approval to reboot
+                    description: "Review the [organization approval process](https://example.com/reboot-approval) before confirming."
+                    type: boolean
+                    enum: [true]
+                  rebootNote:
+                    title: Reboot approval note
+                    description: Enter the approval reference and any relevant details.
+                    ui:placeholder: "Example: CHG0012345 approved by the change manager."
+                    type: string
+                    minLength: 1
+                    pattern: '.*\S.*'
+                    ui:widget: textarea
+        patchScope:
+          allOf:
+            - if:
+                required: [patchScope]
+                properties:
+                  patchScope:
+                    const: all
+              then:
+                properties:
+                  excludePackages:
+                    title: Packages to exclude
+                    type: string
+                    description: Optional comma-separated package names to leave unchanged.
+                    ui:placeholder: "postgresql,redis"
+  steps:
+    - id: launchRhelPatchJob
+      name: Launch RHEL instance patching
+      action: rhaap:launch-job-template
+      input:
+        token: ${{ secrets.aapToken }}
+        values:
+          template: RHEL instance patching
+          inventory: ${{ parameters.inventory }}
+          credentials: ${{ parameters.credentials }}
+          limit: ${{ parameters.hostName | default('') }}
+          extraVariables:
+            patch_scope: ${{ parameters.patchScope }}
+            package_selection: ${{ parameters.packageSelection | default('all-installed', true) }}
+            package_names: ${{ parameters.packageNames | default('') }}
+            exclude_packages: ${{ parameters.excludePackages | default('') }}
+            reboot_after_patch: ${{ parameters.rebootAfterPatch | default(false) }}
+            reboot_approved: ${{ parameters.rebootApproval | default(false) }}
+            reboot_note: ${{ parameters.rebootNote | default('') }}
+            update_ticket: ${{ parameters.updateTicket | default(false) }}
+            ticket_number: ${{ parameters.ticketNumber | default('') }}
+            ticket_comment: ${{ parameters.ticketComment | default('') }}
+    - id: showComplianceGuidance
+      name: Record requested compliance follow-up
+      if: ${{ parameters.showCompliance }}
+      action: debug:log
+      input:
+        message: Compliance follow-up guidance was requested. See the example link in the task output.
+  output:
+    text:
+      - title: Patch job result
+        content: |
+          Job ID: ${{ steps.launchRhelPatchJob.output.data.id }}
+          Status: ${{ steps.launchRhelPatchJob.output.data.status }}
+          Target: ${{ parameters.hostName }}
+          Update scope: ${{ parameters.patchScope }}
+          Package selection: ${{ parameters.packageSelection | default('all-installed', true) }}
+      - title: Compliance follow-up
+        if: ${{ parameters.showCompliance }}
+        content: |
+          **Example follow-up steps**
+
+          1. Review the AAP job output and investigate any failed or unreachable hosts.
+          2. Check the applicable patching policy and verify the required updates and any reboot.
+          3. Record the job result and supporting evidence in the change ticket.
+
+    links:
+      - title: View AAP job
+        url: ${{ steps.launchRhelPatchJob.output.data.url }}
+      - title: View compliance steps (example)
+        if: ${{ parameters.showCompliance }}
+        url: https://example.com/patching-compliance

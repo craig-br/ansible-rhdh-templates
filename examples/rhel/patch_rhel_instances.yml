@@ -1,0 +1,131 @@
+---
+- name: Patch selected RHEL 8, 9 and 10 instances
+  hosts: all
+  become: true
+  gather_facts: true
+  any_errors_fatal: true
+
+  vars:
+    patch_scope: security
+    package_selection: all-installed
+    package_names: ''
+    exclude_packages: ''
+    reboot_after_patch: false
+    reboot_approved: false
+    reboot_note: ''
+    update_ticket: false
+    ticket_number: ''
+    ticket_comment: ''
+
+  tasks:
+    - name: Confirm the target is RHEL 8, 9 or 10
+      ansible.builtin.assert:
+        that:
+          - ansible_facts['distribution'] == 'RedHat'
+          - ansible_facts['distribution_major_version'] | int in [8, 9, 10]
+        fail_msg: This example supports Red Hat Enterprise Linux 8, 9 and 10.
+
+    - name: Validate requested patch scope
+      ansible.builtin.assert:
+        that:
+          - patch_scope in ['security', 'bugfix', 'all']
+        fail_msg: patch_scope must be security, bugfix, or all.
+
+    - name: Validate package selection
+      ansible.builtin.assert:
+        that:
+          - package_selection in ['all-installed', 'specific']
+          - package_selection != 'specific' or (package_names | string | trim | length > 0)
+        fail_msg: Select all-installed or provide package names for specific.
+
+    - name: Require reboot approval and a note
+      ansible.builtin.assert:
+        that:
+          - reboot_approved | bool
+          - reboot_note | string | trim | length > 0
+        fail_msg: Reboot requires approval confirmation and a non-empty approval note.
+      when: reboot_after_patch | bool
+
+    - name: Record reboot approval note in the job output
+      ansible.builtin.debug:
+        msg: "Reboot approval note: {{ reboot_note }}"
+      when: reboot_after_patch | bool
+
+    - name: Validate the ServiceNow request and connection settings
+      ansible.builtin.assert:
+        that:
+          - ticket_number is match('^CHG[0-9]+$')
+          - ticket_comment | string | trim | length > 0
+          - lookup('ansible.builtin.env', 'SN_HOST') is match('^https://[^/]+/?$')
+          - lookup('ansible.builtin.env', 'SN_USERNAME') | length > 0
+          - lookup('ansible.builtin.env', 'SN_PASSWORD') | length > 0
+        fail_msg: Provide a CHG ticket number, comment, and configured ServiceNow credential.
+      delegate_to: localhost
+      become: false
+      run_once: true
+      when: update_ticket | bool
+
+    - name: Find the ServiceNow change ticket
+      servicenow.itsm.change_request_info:
+        number: "{{ ticket_number }}"
+      register: servicenow_ticket
+      delegate_to: localhost
+      become: false
+      run_once: true
+      no_log: true
+      when: update_ticket | bool
+
+    - name: Confirm exactly one matching change ticket
+      ansible.builtin.assert:
+        that:
+          - servicenow_ticket.records | length == 1
+          - servicenow_ticket.records[0].number == ticket_number
+        fail_msg: The ServiceNow change ticket was not found or was not unique.
+      delegate_to: localhost
+      become: false
+      run_once: true
+      when: update_ticket | bool
+
+    - name: Install available security updates
+      ansible.builtin.dnf:
+        name: "{{ (package_names.split(',') | map('trim') | reject('equalto', '') | list) if package_selection == 'specific' else ['*'] }}"
+        state: latest
+        security: true
+      when: patch_scope == 'security'
+
+    - name: Install available bug fix updates
+      ansible.builtin.dnf:
+        name: "{{ (package_names.split(',') | map('trim') | reject('equalto', '') | list) if package_selection == 'specific' else ['*'] }}"
+        state: latest
+        bugfix: true
+      when: patch_scope == 'bugfix'
+
+    - name: Install all available updates, honoring package exclusions
+      ansible.builtin.dnf:
+        name: "{{ (package_names.split(',') | map('trim') | reject('equalto', '') | list) if package_selection == 'specific' else ['*'] }}"
+        state: latest
+        exclude: "{{ exclude_packages | default('') }}"
+      when: patch_scope == 'all'
+
+    - name: Reboot after patching when requested
+      ansible.builtin.reboot:
+        msg: Rebooting after RHEL patching as requested.
+        reboot_timeout: 1800
+      when: reboot_after_patch | bool
+
+    - name: Add a work note to the ServiceNow change ticket
+      servicenow.itsm.change_request:
+        sys_id: "{{ servicenow_ticket.records[0].sys_id }}"
+        other:
+          work_notes: "{{ ticket_comment }}\n\nAAP patching job completed. Update scope: {{ patch_scope }}. Reboot requested: {{ reboot_after_patch | bool }}."
+      delegate_to: localhost
+      become: false
+      run_once: true
+      no_log: true
+      when: update_ticket | bool
+
+    - name: Report that the change ticket was updated
+      ansible.builtin.debug:
+        msg: "ServiceNow change ticket {{ ticket_number }} received the patching work note."
+      run_once: true
+      when: update_ticket | bool
