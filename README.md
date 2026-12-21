@@ -48,6 +48,15 @@ The execution environment templates are deliberately absent from `all.yaml`.
 Installers and tests register them by URL at a pinned tag so a deployment can
 choose which of them to expose.
 
+## Examples
+
+Unsupported samples for learning and demonstration. Import by URL like other
+individual templates; they are not bulk-seeded via `all.yaml`.
+
+| Example | Documentation |
+| --- | --- |
+| RHEL instance patching (dynamic software template) | [examples/rhel/README.md](examples/rhel/README.md) |
+
 ## Compatibility mapping
 
 Use this table to pin a template revision in chart, operator, bootc and local

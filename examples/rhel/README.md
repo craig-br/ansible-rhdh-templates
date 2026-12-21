@@ -1,5 +1,7 @@
 # RHEL dynamic software template example
 
+Repository overview: [README.md](../../README.md)
+
 > **Unsupported example:** This sample is for learning and demonstration. Review, adapt, and test it before use; it is not a supported or production-ready solution.
 
 This example uses an automation portal software template to launch an Ansible Automation Platform (AAP) job that patches Red Hat Enterprise Linux (RHEL) 8, 9, or 10 hosts. It can also reboot hosts and update a ServiceNow change ticket.
